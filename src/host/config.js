@@ -63,6 +63,8 @@ export const DEFAULTS = {
   organizeOnContextFull: true,
   /** 模型的上下文容量（token）。用于判断"快满了没有"，不同模型可自己改 */
   contextWindowTokens: 128000,
+  /** 系统提示词 + 工具定义的固定占用估算（token），算进"快满了没有" */
+  contextOverheadTokens: 4000,
   /** 用到多少比例时提醒整理（0.75 = 75%） */
   contextFullRatio: 0.75,
 
@@ -265,6 +267,12 @@ export function normalizeConfig(input) {
     if (key === 'contextWindowTokens') {
       const n2 = Number(value);
       out.contextWindowTokens = Number.isFinite(n2) && n2 >= 1000 ? Math.round(n2) : DEFAULTS.contextWindowTokens;
+      continue;
+    }
+
+    if (key === 'contextOverheadTokens') {
+      const n2 = Number(value);
+      out.contextOverheadTokens = Number.isFinite(n2) && n2 >= 0 ? Math.round(n2) : DEFAULTS.contextOverheadTokens;
       continue;
     }
 

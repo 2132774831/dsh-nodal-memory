@@ -117,15 +117,66 @@ export function createRecallHandler(deps) {
     const decision = await next();
     try {
       const cfg = deps.getConfig();
-      if (!cfg.enabled || !cfg.autoRecall) return decision;
+      if (!cfg.enabled) return decision;
       if (!decision || decision.kind !== 'enter') return decision;
 
       const messages = Array.isArray(decision.messages) ? decision.messages : null;
       if (!messages) return decision;
 
+      const sessionId = payload && payload.agent && payload.agent.id;
+      const extra = [];
+
+      /**
+       * 统一的返回口：把本轮的注入（回忆 / 上下文提醒）拼到 messages 前面。
+       * 注意所有提前 return 都要走它，否则会丢掉已经算好的提醒。
+       */
+      const finish = () => (extra.length ? { ...decision, messages: [...extra, ...messages] } : decision);
+
+      /**
+       * ① 上下文即将触发压缩的提醒。
+       *
+       * 这里**故意**放在 autoRecall 判断之前：
+       * 「要不要提醒整理记忆」和「要不要自动回忆」是两件事，
+       * 早先它被 autoRecall 提早 return 挡住，用户一关自动回忆提醒就跟着失效了。
+       *
+       * 每轮估一次，只在超过阈值且本会话没提醒过时注入一条。
+       */
+      if (cfg.organizeOnContextFull !== false && sessionId && !contextWarnedSessions.has(sessionId)) {
+        const limit = Number(cfg.contextWindowTokens) > 0 ? Number(cfg.contextWindowTokens) : 128000;
+        const ratio = Number(cfg.contextFullRatio) > 0 ? Number(cfg.contextFullRatio) : 0.75;
+        // 系统提示词和工具定义不在这份 messages 里，但同样占模型窗口，
+        // 补一个固定估算，否则总是"偏晚才提醒"。
+        const overhead = Number(cfg.contextOverheadTokens) >= 0 ? Number(cfg.contextOverheadTokens) : 4000;
+        const est = estimateTokens(messages) + overhead;
+        if (est / limit >= ratio) {
+          if (contextWarnedSessions.size >= 500) contextWarnedSessions.clear();
+          contextWarnedSessions.add(sessionId);
+          const pct = Math.min(99, Math.round((est / limit) * 100));
+          const text = [
+            '上下文即将触发压缩（约 ' + pct + '%），请及时整理记忆。',
+            '先用 `memory_save` 把还没落盘的结论写下来（一条一个要点），压缩后就不会丢。',
+          ].join('\n');
+          extra.push({
+            id: `${NS}:context-full:${randomUUID()}`,
+            role: 'user',
+            content: [{ type: 'text', text }],
+            source: {
+              kind: NS,
+              form: 'context-full',
+              useRatio: Math.round((est / limit) * 1000) / 1000,
+              estTokens: est,
+              windowTokens: limit,
+            },
+          });
+        }
+      }
+
+      // ② 自动回忆：关掉就直接返回（但上面算好的提醒要带走）
+      if (!cfg.autoRecall) return finish();
+
       const query = latestUserText(messages).trim();
-      if (query.length < cfg.autoRecallMinChars) return decision;
-      if (query.startsWith('/')) return decision;
+      if (query.length < cfg.autoRecallMinChars) return finish();
+      if (query.startsWith('/')) return finish();
 
       const store = deps.getStore();
 
@@ -173,9 +224,6 @@ export function createRecallHandler(deps) {
         } catch { /* 拿不到钉住的也不该影响正常回忆 */ }
       }
 
-      const sessionId = payload && payload.agent && payload.agent.id;
-      const extra = [];
-
       if (results.length) {
         const text = renderRecall(results, Date.now(), store.getUpdates ? (id) => store.getUpdates(id) : null);
 
@@ -211,36 +259,7 @@ export function createRecallHandler(deps) {
         }
       }
 
-      /**
-       * 上下文快满时提醒整理记忆。
-       *
-       * 以前这条是**常驻在系统提示词**里的，每轮请求都要重发，白烧 token；
-       * 现在只在估算占用超过阈值时注入一条，且每个会话只提醒一次。
-       */
-      if (cfg.organizeOnContextFull !== false && sessionId && !contextWarnedSessions.has(sessionId)) {
-        const limit = Number(cfg.contextWindowTokens) > 0 ? Number(cfg.contextWindowTokens) : 128000;
-        const ratio = Number(cfg.contextFullRatio) > 0 ? Number(cfg.contextFullRatio) : 0.75;
-        const est = estimateTokens(messages);
-        if (est / limit >= ratio) {
-          if (contextWarnedSessions.size >= 500) contextWarnedSessions.clear();
-          contextWarnedSessions.add(sessionId);
-          const pct = Math.min(99, Math.round((est / limit) * 100));
-          const text = [
-            '【上下文提醒】这轮对话已用到约 ' + pct + '% 的上下文容量。',
-            '在继续之前，先把还没写进记忆库的结论用 `memory_save` 写下来（一条一个要点），',
-            '再继续压缩或推进——这样截断历史也不会丢结论。',
-          ].join('\n');
-          extra.push({
-            id: `${NS}:context-full:${randomUUID()}`,
-            role: 'user',
-            content: [{ type: 'text', text }],
-            source: { kind: NS, form: 'context-full', useRatio: Math.round((est / limit) * 1000) / 1000 },
-          });
-        }
-      }
-
-      if (!extra.length) return decision;
-      return { ...decision, messages: [...extra, ...messages] };
+      return finish();
     } catch {
       // 自动回忆是尽力而为：任何异常都安静放行，绝不能拖死这一轮
       return decision;

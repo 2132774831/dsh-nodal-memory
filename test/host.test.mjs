@@ -99,11 +99,12 @@ function makeDecision(userText) {
 
 // ---------------------------------------------------------------- 注册
 
-test('apply 注册全部工具（7 个记忆工具 + 2 个图片工具）', () => {
+test('apply 注册全部工具（8 个记忆工具 + 2 个图片工具）', () => {
   const m = mount();
   const names = [...m.tools.keys()].sort();
   assert.deepEqual(names, [
     'image_save', 'image_search',
+    'memory_emotion',
     'memory_forget', 'memory_link_events', 'memory_list', 'memory_review', 'memory_save', 'memory_search', 'memory_update',
   ]);
 });

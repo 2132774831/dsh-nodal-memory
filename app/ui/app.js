@@ -1914,6 +1914,11 @@ function renderSettings() {
           <input class="input" type="number" id="elCtxRatio" min="10" max="98" step="1" style="width:80px" />
           <span class="hint">% ，用到这么多时提醒一次（每个会话最多一次）</span>
         </div>
+        <div class="row">
+          <span class="label">固定占用</span>
+          <input class="input" type="number" id="elCtxOverhead" min="0" step="500" style="width:110px" />
+          <span class="hint">token，系统提示词 + 工具定义的大致占用（默认 4000）</span>
+        </div>
         <div class="row" style="border-top:1px solid var(--line);padding-top:10px">
           <button class="btn" id="elRun">立即整理一次</button>
           <span class="hint" id="elResult"></span>
@@ -2265,6 +2270,7 @@ function renderSettings() {
     if ($('elContextFull')) $('elContextFull').checked = s.config.organizeOnContextFull !== false;
     if ($('elCtxWindow')) $('elCtxWindow').value = s.config.contextWindowTokens || 128000;
     if ($('elCtxRatio')) $('elCtxRatio').value = Math.round((s.config.contextFullRatio || 0.75) * 100);
+    if ($('elCtxOverhead')) $('elCtxOverhead').value = Number.isFinite(s.config.contextOverheadTokens) ? s.config.contextOverheadTokens : 4000;
     elModelRow.style.display = (elMode.value === 'ai-key') ? '' : 'none';
     elStartRow.style.display = (elMode.value === 'ai-key') ? '' : 'none';
     $('mInfo').textContent = s.maintenance && s.maintenance.lastAt
@@ -2397,16 +2403,19 @@ function renderSettings() {
     const saveCtx = async () => {
       const win = Number($('elCtxWindow').value);
       const pct = Number($('elCtxRatio').value);
+      const ovh = Number($('elCtxOverhead').value);
       try {
         await api('/config', { method: 'POST', body: JSON.stringify({
           contextWindowTokens: Number.isFinite(win) ? win : 128000,
           contextFullRatio: Number.isFinite(pct) ? Math.min(0.98, Math.max(0.1, pct / 100)) : 0.75,
+          contextOverheadTokens: Number.isFinite(ovh) && ovh >= 0 ? ovh : 4000,
         }) });
         toast('已保存');
       } catch (err) { toast('保存失败：' + err.message, true); }
     };
     $('elCtxWindow').addEventListener('change', saveCtx);
     $('elCtxRatio').addEventListener('change', saveCtx);
+    $('elCtxOverhead').addEventListener('change', saveCtx);
     $('elContextFull').addEventListener('change', async () => {
       try { await api('/config', { method: 'POST', body: JSON.stringify({ organizeOnContextFull: $('elContextFull').checked }) }); toast('已保存'); }
       catch (err) { toast('保存失败：' + err.message, true); }

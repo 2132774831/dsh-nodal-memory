@@ -299,6 +299,88 @@ export function buildTools(deps) {
       },
     }),
 
+    /**
+     * 单独的情感记忆入口。
+     *
+     * 为什么要单独一个工具：情感类是"当时什么感受"这种一次性线索，
+     * 走 memory_save 时模型每次都要先想 kind 填什么、importance 填什么，
+     * 结果就是干脆不记。这里把默认值钉死（emotion / casual / 半衰期 60 天），
+     * 模型只要把那时那刻写清楚就行。
+     */
+    defineTool({
+      name: 'memory_emotion',
+      description:
+        '记一条【当时的情感/心情/生活琐事】。用户随口提到心情、吃了什么、去了哪、累不累、喜欢讨厌什么，'
+        + '就该用这个记下来——这类东西衰减快（半衰期 60 天），现在不记以后就查不到了。'
+        + '只需要一句话写清「什么时候、什么感受/什么事」，不用纠结分类，工具会自动按 emotion 存。'
+        + '不要用它记工程结论、项目约定（那些用 memory_save）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          text: {
+            type: 'string',
+            description: '当时的情况与感受，一句话写清即可，例如：今天调了一整天插件，收工时挺有成就感的',
+          },
+          feeling: {
+            type: 'string',
+            description: '可选：概括情绪的词，如 开心/烦躁/累/平静/焦虑',
+          },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '可选标签，如 ["情绪","生活"]',
+          },
+        },
+        required: ['text'],
+        additionalProperties: false,
+      },
+      concurrencySafe: () => false,
+      run: async (args, exec) => {
+        const cfg = getConfig();
+        if (!cfg.enabled) return disabled();
+        const store = getStore();
+
+        const content = String(args.text || '').trim();
+        if (!content) return '没有传入要记的内容（text 为空）。';
+        if (content.length > cfg.maxTextLength) {
+          return `内容太长（上限 ${cfg.maxTextLength} 字），请精简后再记。`;
+        }
+
+        const feeling = String(args.feeling || '').trim();
+        const tags = Array.isArray(args.tags) ? args.tags.map((x) => String(x)) : [];
+        if (feeling && !tags.includes(feeling)) tags.push(feeling);
+
+        // 同正文不重复：情感类重复记没有意义，合并标签即可
+        const existing = store.list({ limit: 100000 }).find((r) => r.content === content);
+        if (existing) {
+          const merged = Array.from(new Set([...(existing.tags || []), ...tags]));
+          store.put({ ...existing, tags: merged, updatedAt: Date.now() });
+          notifyWrite();
+          return `这条已经记过了（id=${existing.id}），已合并标签。`;
+        }
+
+        let project = '';
+        if (cfg.autoTagProject) {
+          try { project = getCwd ? (await getCwd(exec)).project : ''; } catch { project = ''; }
+        }
+
+        const { id, record, masked } = store.put({
+          content,
+          tags,
+          project,
+          kind: 'emotion',
+          importance: 'casual',
+          source: 'tool',
+          sessionId: (exec && exec.agent && exec.agent.id) || null,
+        });
+        if (typeof deps.ensureVector === 'function') {
+          try { await deps.ensureVector(store, record); } catch { /* 忽略 */ }
+        }
+        notifyWrite();
+        const maskNote = masked ? '，敏感信息已脱敏' : '';
+        return `记下了（id=${id}，emotion）${feeling ? `，情绪：${feeling}` : ''}${maskNote}。这类记忆 60 天半衰期，会自然变淡。`;
+      },
+    }),
     defineTool({
       name: 'memory_search',
       description:
