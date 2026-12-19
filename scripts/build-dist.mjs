@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
 const NAME = 'dsh-local-memory';
-const VERSION = '2.12.30';                 // 发行版用 v2 的入口（工作区那份仍指向 v1，等主人点头）
+const VERSION = '2.12.31';                 // 发行版用 v2 的入口（工作区那份仍指向 v1，等主人点头）
 const STAGE = path.join(DIST, NAME);
 const ZIP = path.join(DIST, `${NAME}-v${VERSION}-win-x64.zip`);
 
@@ -108,6 +108,28 @@ if (fs.existsSync(wv2Core) && fs.existsSync(wv2Forms) && fs.existsSync(appWindow
   log('  MemoryApp.exe 已编译（原生窗口 + WebView2 依赖）');
 } else {
   log('  ⚠ 跳过 MemoryApp.exe：缺少 vendor/webview2 依赖');
+}
+
+/* ── 1d. 卸载程序 uninstall.exe ──
+ * 为什么要有：Windows「设置 → 应用」里的卸载按钮读的是注册表里的
+ * UninstallString —— 安装器会把这个值写成 <安装目录>\uninstall.exe。
+ * 没有这个 exe，系统列表里即使有这一项也点不动。 */
+const uninstallerSrc = path.join(ROOT, 'scripts', 'make-uninstaller.cs');
+if (fs.existsSync(uninstallerSrc)) {
+  execFileSync(csc, [
+    '/nologo',
+    '/target:winexe',
+    '/win32icon:' + path.join(ROOT, 'assets', 'icon.ico'),
+    '/optimize+',
+    '/out:' + path.join(STAGE, 'uninstall.exe'),
+    '/r:System.Windows.Forms.dll',
+    '/r:System.Drawing.dll',
+    '/r:System.Management.dll',
+    uninstallerSrc,
+  ], { stdio: 'inherit' });
+  log('  uninstall.exe 已编译（卸载程序）');
+} else {
+  log('  ⚠ 跳过 uninstall.exe：缺少 scripts/make-uninstaller.cs');
 }
 
 /* ── 2. 改写 package.json：发行版入口指向 v2 ── */

@@ -19,6 +19,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Text;
+using Microsoft.Win32;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 static class InstallerCard
@@ -288,6 +290,53 @@ static class InstallerCard
         return rest.Length > 0 ? rest : null;
     }
 
+    /// <summary>
+    /// 写 Windows 的卸载登记（HKCU\...\Uninstall\dsh-local-memory）。
+    /// 不写这一项，系统「设置 → 应用」里就看不到本软件，也就没法在那里卸载。
+    /// 每次安装/升级都会重写（版本号、安装路径、占用大小都更新）。
+    /// </summary>
+    static void WriteUninstallRegistry(string target)
+    {
+        try
+        {
+            string exe = Path.Combine(target, "MemoryApp.exe");
+            string unins = Path.Combine(target, "uninstall.exe");
+            string version = "0.0.0";
+            try
+            {
+                string pkg = File.ReadAllText(Path.Combine(target, "package.json"));
+                Match m = Regex.Match(pkg, "\"version\"\\s*:\\s*\"([^\"]+)\"");
+                if (m.Success) version = m.Groups[1].Value;
+            }
+            catch { }
+            long bytes = 0;
+            try
+            {
+                foreach (string f in Directory.GetFiles(target, "*", SearchOption.AllDirectories))
+                    bytes += new FileInfo(f).Length;
+            }
+            catch { }
+            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\dsh-local-memory"))
+            {
+                if (k == null) return;
+                k.SetValue("DisplayName", "本地记忆");
+                if (File.Exists(exe)) k.SetValue("DisplayIcon", exe + ",0");
+                k.SetValue("DisplayVersion", version);
+                k.SetValue("Publisher", "dsh-local-memory");
+                k.SetValue("InstallLocation", target);
+                k.SetValue("UninstallString", "\"" + unins + "\"");
+                k.SetValue("QuietUninstallString", "\"" + unins + "\" /silent");
+                k.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+                k.SetValue("EstimatedSize", (int)Math.Max(1, bytes / 1024), RegistryValueKind.DWord);
+                k.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
+                k.SetValue("Comments", "本地长期记忆（DSH 插件 + 独立软件）：数据只在本机");
+            }
+        }
+        catch { /* 写注册表失败不影响安装本身作为降级 */ }
+    }
+
     static bool SilentInstall(string target)
     {
         try
@@ -306,6 +355,7 @@ static class InstallerCard
             FlattenPayload(target);
             try { File.Delete(tmpZip); } catch { }
             RunPowerShell("-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(target, "scripts", "make-shortcut.ps1") + "\" -Root \"" + target + "\"");
+            WriteUninstallRegistry(target);
             return true;
         }
         catch (Exception e)
@@ -372,6 +422,7 @@ static class InstallerCard
             Application.DoEvents();
             RunPowerShell("-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(target, "scripts", "make-shortcut.ps1") + "\" -Root \"" + target + "\"");
             bar.Value = 100;
+            WriteUninstallRegistry(target);
 
             try { File.Delete(tmpZip); } catch { }
 
