@@ -85,3 +85,45 @@ test('memory_emotion 在记忆库关闭时拒绝写入', async () => {
   env.store.close();
   fs.rmSync(env.dir, { recursive: true, force: true });
 });
+
+test('memory_emotion 默认记的是用户的心情（who=user）', async () => {
+  const env = makeEnv();
+  const tool = env.find('memory_emotion');
+  await tool.execute({ text: '用户说今天被夸了，挺开心的' }, { agent: { id: 's1' } });
+  const rows = env.store.list({ limit: 10 });
+  assert.equal(rows[0].kind, 'emotion');
+  assert.equal(rows[0].topic, 'user');
+  env.store.close();
+  fs.rmSync(env.dir, { recursive: true, force: true });
+});
+
+test('memory_emotion who=me 记的是助手自己的感受', async () => {
+  const env = makeEnv();
+  const tool = env.find('memory_emotion');
+  const out = await tool.execute({ text: '主人说这句话时，我心里有点被触动了', feeling: '感动', who: 'me' }, { agent: { id: 's1' } });
+  assert.match(String(out), /我（助手）|主体/);
+  const rows = env.store.list({ limit: 10 });
+  assert.equal(rows[0].kind, 'emotion');
+  assert.equal(rows[0].topic, 'me');
+  assert.ok(rows[0].tags.includes('感动'));
+  env.store.close();
+  fs.rmSync(env.dir, { recursive: true, force: true });
+});
+
+test('memory_emotion 的 who 非法值回落到 user', async () => {
+  const env = makeEnv();
+  const tool = env.find('memory_emotion');
+  await tool.execute({ text: '随便什么心情', who: 'assistant' }, { agent: { id: 's1' } });
+  const rows = env.store.list({ limit: 10 });
+  assert.equal(rows[0].topic, 'user');
+  env.store.close();
+  fs.rmSync(env.dir, { recursive: true, force: true });
+});
+
+test('memory_emotion 的 who 参数在 schema 里有枚举', () => {
+  const env = makeEnv();
+  const tool = env.find('memory_emotion');
+  assert.deepEqual(tool.parameters.properties.who.enum, ['user', 'me']);
+  env.store.close();
+  fs.rmSync(env.dir, { recursive: true, force: true });
+});

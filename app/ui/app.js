@@ -1457,6 +1457,90 @@ function renderList() {
  * 补标
  * ══════════════════════════════════════════════════════════════════════ */
 
+/**
+ * 「情感」页签：只列 kind=emotion 的记忆。
+ *
+ * 和「记忆列表 → 情感」筛选同一份数据，但这里专页展示：
+ * 按时间倒序列出「用户的心情」和「助手（我）当时的感受」两类，
+ * 顶部可按谁的情绪筛选。记录时由 memory_emotion 的 who 参数区分。
+ */
+function renderEmotion() {
+  view.innerHTML = `
+    <div class="bar">
+      <input type="search" id="eQuery" placeholder="搜索情感记忆…" style="width:240px" maxlength="200" />
+      <button class="btn" id="eSearch">搜索</button>
+      <span class="stat" id="eStat"></span>
+    </div>
+    <div class="bar" id="eWhoBar">
+      <span class="stat">谁的感受：</span>
+      <button class="btn btn--on" data-who="">全部</button>
+      <button class="btn" data-who="user">用户</button>
+      <button class="btn" data-who="me">我（助手）</button>
+    </div>
+    <div class="hint" style="margin:2px 0 8px">只列 kind=emotion 的记忆：用户的心情，和助手当时的感受（记的时候 who="me" 就是我自己）。</div>
+    <div class="scroll" id="eList"></div>`;
+
+  const listEl = document.getElementById('eList');
+  const statEl = document.getElementById('eStat');
+  const qEl = document.getElementById('eQuery');
+  const whoBar = document.getElementById('eWhoBar');
+  let whoFilter = '';
+  let rows = [];
+
+  function draw() {
+    const me = rows.filter((r) => r.topic === 'me').length;
+    statEl.textContent = '共 ' + rows.length + ' 条 · 用户 ' + (rows.length - me) + ' · 我 ' + me;
+    const shown = whoFilter ? rows.filter((r) => (r.topic === 'me') === (whoFilter === 'me')) : rows;
+    if (!shown.length) { listEl.innerHTML = '<div class="empty">还没有情感记忆。</div>'; return; }
+    listEl.innerHTML = shown.map((rec) => {
+      const isMe = rec.topic === 'me';
+      const when = new Date(rec.createdAt).toLocaleString();
+      const tags = (rec.tags || []).map((x) => '<span class="tag">' + esc(x) + '</span>').join('');
+      return '<div class="item" data-id="' + esc(rec.id) + '">' +
+        '<div class="itemHead"><div class="meta"><span class="tag">' + (isMe ? '我（助手）' : '用户') + '</span><span>' + esc(when) + '</span></div><span class="mono">' + esc(rec.id) + '</span></div>' +
+        '<div class="body">' + esc(rec.content) + '</div>' +
+        (tags ? '<div class="meta" style="margin-top:4px">' + tags + '</div>' : '') +
+        '<div class="itemActions"><button class="btn btn--danger" data-act="del">删除</button></div>' +
+        '</div>';
+    }).join('');
+  }
+
+  async function load(q) {
+    statEl.textContent = '读取中…';
+    try {
+      const params = new URLSearchParams({ kind: 'emotion', limit: '200' });
+      if (q) params.set('q', q);
+      const data = await api('/memories?' + params.toString());
+      rows = data.memories || [];
+      draw();
+    } catch (err) { statEl.textContent = ''; toast('读取失败：' + err.message, true); }
+  }
+
+  document.getElementById('eSearch').addEventListener('click', () => load(qEl.value.trim()));
+  qEl.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') load(qEl.value.trim()); });
+  whoBar.addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-who]');
+    if (!b) return;
+    whoFilter = b.dataset.who;
+    whoBar.querySelectorAll('button').forEach((x) => x.classList.toggle('btn--on', x === b));
+    draw();
+  });
+  listEl.addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('button[data-act="del"]');
+    if (!btn) return;
+    const item = btn.closest('.item');
+    const id = item && item.dataset.id;
+    if (!id) return;
+    try {
+      await api('/memories/' + encodeURIComponent(id), { method: 'DELETE' });
+      toast('已删除（可在记忆列表的「含已删」恢复）');
+      await load(qEl.value.trim());
+    } catch (err) { toast('删除失败：' + err.message, true); }
+  });
+
+  load();
+}
+
 function renderClassify() {
   view.innerHTML = `
     <div class="bar">
@@ -2667,7 +2751,7 @@ function renderMedia() {
  * 外壳
  * ══════════════════════════════════════════════════════════════════════ */
 
-const TABS = { graph: renderGraph, list: renderList, classify: renderClassify, media: renderMedia, insight: renderInsight, settings: renderSettings };
+const TABS = { graph: renderGraph, list: renderList, emotion: renderEmotion, classify: renderClassify, media: renderMedia, insight: renderInsight, settings: renderSettings };
 
 function switchTab(name) {
   if (cleanup) { try { cleanup(); } catch { /* 忽略 */ } cleanup = null; }

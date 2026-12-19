@@ -313,6 +313,8 @@ export function buildTools(deps) {
         '记一条【当时的情感/心情/生活琐事】。用户随口提到心情、吃了什么、去了哪、累不累、喜欢讨厌什么，'
         + '就该用这个记下来——这类东西衰减快（半衰期 60 天），现在不记以后就查不到了。'
         + '只需要一句话写清「什么时候、什么感受/什么事」，不用纠结分类，工具会自动按 emotion 存。'
+        + '**这份记忆记两个人的感受**：用户的心情（默认 who=user），以及你自己（助手）当时的感受（who=me）——'
+        + '比如你觉得开心、被打动、为难、担心，也要用 who=me 记下来，别只记用户那一边。'
         + '不要用它记工程结论、项目约定（那些用 memory_save）。',
       parameters: {
         type: 'object',
@@ -324,6 +326,11 @@ export function buildTools(deps) {
           feeling: {
             type: 'string',
             description: '可选：概括情绪的词，如 开心/烦躁/累/平静/焦虑',
+          },
+          who: {
+            type: 'string',
+            enum: ['user', 'me'],
+            description: '这是谁的感受：user=用户的（默认）；me=你自己（助手）当时的感受。记你自己时一定要填 me。',
           },
           tags: {
             type: 'array',
@@ -346,6 +353,7 @@ export function buildTools(deps) {
           return `内容太长（上限 ${cfg.maxTextLength} 字），请精简后再记。`;
         }
 
+        const who = args.who === 'me' ? 'me' : 'user';
         const feeling = String(args.feeling || '').trim();
         const tags = Array.isArray(args.tags) ? args.tags.map((x) => String(x)) : [];
         if (feeling && !tags.includes(feeling)) tags.push(feeling);
@@ -371,6 +379,7 @@ export function buildTools(deps) {
           kind: 'emotion',
           importance: 'casual',
           source: 'tool',
+          topic: who,   // 谁的感受：user | me（列表页按它分栏显示）
           sessionId: (exec && exec.agent && exec.agent.id) || null,
         });
         if (typeof deps.ensureVector === 'function') {
@@ -378,7 +387,7 @@ export function buildTools(deps) {
         }
         notifyWrite();
         const maskNote = masked ? '，敏感信息已脱敏' : '';
-        return `记下了（id=${id}，emotion）${feeling ? `，情绪：${feeling}` : ''}${maskNote}。这类记忆 60 天半衰期，会自然变淡。`;
+        return `记下了（id=${id}，emotion，主体：${who === 'me' ? '我（助手）' : '用户'}）${feeling ? `，情绪：${feeling}` : ''}${maskNote}。这类记忆 60 天半衰期，会自然变淡。`;
       },
     }),
     defineTool({
